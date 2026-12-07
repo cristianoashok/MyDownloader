@@ -1,0 +1,42 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    :root { --bg: #ffffff; --text: #1f2933; --muted: #5f6b78; --hover: #eef3fb; --faint: #8a96a3; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #1e1f22; --text: #e6e6e6; --muted: #9aa0a6; --hover: #2d2e31; --faint: #777; }
+    }
+    body { font: 13px/1.4 "Segoe UI", Arial, sans-serif; width: 320px; margin: 0; padding: 14px;
+           background: var(--bg); color: var(--text); }
+    header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    header img { width: 28px; height: 28px; }
+    h1 { font-size: 15px; margin: 0; }
+    .status { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #888; }
+    .dot.on { background: #2ea043; }
+    .dot.off { background: #cf222e; }
+    label.toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+    h2 { font-size: 12px; color: var(--muted); margin: 16px 0 6px; font-weight: 600; }
+    .media { max-height: 220px; overflow-y: auto; }
+    .row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px;
+           cursor: pointer; }
+    .row:hover { background: var(--hover); }
+    .row .name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row .kind { color: var(--muted); font-size: 11px; }
+    .empty { color: var(--faint); padding: 4px 0; }
+    .hint { color: var(--faint); font-size: 12px; margin-top: 10px; }
+    #msg { margin-top: 10px; min-height: 18px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header><img src="icons/icon48.png" alt=""><h1>MyDownloader</h1></header>
+  <div class="status"><span id="dot" class="dot"></span><span id="state">Checking app...</span></div>
+  <label class="toggle"><input type="checkbox" id="capture"> Capture Chrome downloads</label>
+  <h2>Detected on this tab</h2>
+  <div id="media" class="media"><div class="empty">Nothing yet. Play the video first.</div></div>
+  <div class="hint">Tip: hover over a video and click the ⋮ button to pick a quality.</div>
+  <div id="msg"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

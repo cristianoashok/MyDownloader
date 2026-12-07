@@ -1,0 +1,60 @@
+MyDownloader - Chrome Extension
+==============================
+
+This extension sends your downloads and videos from Chrome to the MyDownloader app.
+The MyDownloader app must be installed and running for it to work.
+
+
+INSTALL (one time, about 1 minute)
+----------------------------------
+1. Unzip this file. You get a folder called "extension".
+   Move it somewhere permanent (for example Documents\MyDownloader-extension).
+   Do NOT delete or move it later - Chrome loads the extension from this folder.
+
+2. Open Chrome and type in the address bar:   chrome://extensions
+
+3. Turn on "Developer mode" (switch in the top-right corner).
+
+4. Click "Load unpacked" (top-left) and select the "extension" folder
+   (the folder that contains manifest.json).
+
+5. Pin it: click the puzzle-piece icon in Chrome's toolbar, then the pin next to
+   "MyDownloader Integration". The MyDownloader icon now shows in your toolbar.
+
+Works the same in Microsoft Edge (edge://extensions) and Brave (brave://extensions).
+
+
+CHECK IT WORKS
+--------------
+Open the MyDownloader app, then click the MyDownloader icon in Chrome.
+It should show a green dot and "App connected".
+Red dot / "App not running" = open the MyDownloader app first.
+
+
+HOW TO USE
+----------
+- Downloads: just download anything in Chrome as usual. MyDownloader takes it over
+  and asks where to save it. (Turn this off with "Capture Chrome downloads" in the
+  extension's popup.)
+
+- Videos: hover over a video. A small round button with three dots appears at its top-right
+  corner. Click it and pick a quality (1080p, 720p, audio only...) or a file found on the page.
+
+- Right-click: right-click any link or video and choose "Download ... with MyDownloader".
+
+- The popup also lists video streams found on the current tab.
+
+
+TROUBLESHOOTING
+---------------
+- No three-dot button on a video: refresh the page (F5) after installing or updating.
+- "App not running": start MyDownloader (it lives in the system tray near the clock).
+- Chrome shows "Disable developer mode extensions" at startup: click the X/Cancel.
+  This is normal for extensions not installed from the Chrome Web Store.
+- After updating the extension files: chrome://extensions -> click the reload
+  arrow on MyDownloader Integration.
+
+
+UNINSTALL
+---------
+chrome://extensions -> MyDownloader Integration -> Remove.

@@ -1,5 +1,5 @@
 <p align="center">
- <img width="128" height="128" alt="icon128" src="https://github.com/user-attachments/assets/23bcc7c7-d8ed-4cf8-b226-d6b0b23cc4a0" />
+ <img width="128" height="128" alt="MyDownloader icon" src="icon.png" />
 </p>
 
 <h1 align="center">MyDownloader</h1>
@@ -10,7 +10,9 @@ An IDM-style download manager for Windows, written in Python (PySide6), with a c
 - Video downloads with **yt-dlp**, quality picker, video + audio merged with **ffmpeg**
 - Chrome extension: takes over Chrome downloads, download button on videos, detects streams
 - "Download File Info" dialog that starts downloading in the background (like IDM)
-- Categories, light/dark theme, tray icon, notifications
+- A progress window for each download (speed, time left, pause, open when done)
+- Search, status filters and categories with counts, light/dark theme, tray icon, notifications
+- Chrome extension: a small ⋮ button on videos with a quality menu and the files found on the page
 
 <p align="center">
 - <img width="688" height="424" alt="image" src="https://github.com/user-attachments/assets/47f4f132-051e-42a6-910d-127ab47eb7d1" />

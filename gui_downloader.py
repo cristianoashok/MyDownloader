@@ -37,7 +37,7 @@ from engine import (human_size, human_time, find_aria2c, find_ffmpeg, find_deno,
 from manager import DownloadManager, EXTENSION_PORT
 
 APP_NAME = "MyDownloader"
-ACCENT = "#1f6feb"
+ACCENT = "#0d9488"   # teal
 
 # ============================================================
 # ICONS (small inline SVGs, so the app needs no image files)
@@ -58,6 +58,15 @@ _SVG = {
     'file': '<path d="M6.5 3h7.5l4.5 4.5V20a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="{c}" '
             'fill-opacity=".14"/><path d="M14 3v4.5h4.5"/>',
     'unfinished': '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    'pause': '<rect x="6.5" y="5.5" width="3.8" height="13" rx="1" fill="{c}"/>'
+             '<rect x="13.7" y="5.5" width="3.8" height="13" rx="1" fill="{c}"/>',
+    'downloading': '<path d="M12 4v10M8 10l4 4 4-4"/><path d="M5 19h14"/>',
+    'failed': '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v5M12 16.2h.01"/>',
+    'search': '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.6-4.6"/>',
+    'more': '<circle cx="5.5" cy="12" r="1.3" fill="{c}"/><circle cx="12" cy="12" r="1.3" fill="{c}"/>'
+            '<circle cx="18.5" cy="12" r="1.3" fill="{c}"/>',
+    'plus': '<path d="M12 5v14M5 12h14"/>',
+    'tag': '<path d="M4 6.5V4h2.5M4 4l7.5 7.5M13 20l7-7-7-7H6v7z"/>',
     'finished': '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.3l2.4 2.4 4.6-5"/>',
 }
 
@@ -81,6 +90,19 @@ def svg_icon(name, color=None, size=24):
 
 _app_icon = None
 
+# The app icon (also used to make icon.ico / icon.png and the extension icons):
+# a teal tile with a bold arrow landing on a tray.
+APP_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">'
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0" stop-color="#2dd4bf"/><stop offset="1" stop-color="#0f766e"/></linearGradient></defs>'
+    '<rect x="8" y="8" width="240" height="240" rx="58" fill="url(#g)"/>'
+    '<path d="M128 52v96" stroke="#fff" stroke-width="26" stroke-linecap="round"/>'
+    '<path d="M84 110l44 44 44-44" fill="none" stroke="#fff" stroke-width="26" stroke-linecap="round" '
+    'stroke-linejoin="round"/>'
+    '<path d="M64 166v18a16 16 0 0 0 16 16h96a16 16 0 0 0 16-16v-18" fill="none" stroke="#ffffff" '
+    'stroke-opacity=".78" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+
 
 def app_icon():
     """The app icon from icon.ico / icon.png next to the app; a drawn fallback if missing."""
@@ -95,10 +117,7 @@ def app_icon():
                 if not icon.isNull():
                     _app_icon = icon
                     return icon
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-           f'<rect x="4" y="4" width="56" height="56" rx="14" fill="{ACCENT}"/>'
-           '<path d="M32 15v24M21 29l11 11 11-11M19 48h26" fill="none" stroke="#fff" stroke-width="6" '
-           'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+    svg = APP_ICON_SVG
     renderer = QSvgRenderer(QByteArray(svg.encode()))
     icon = QIcon()
     for s in (16, 24, 32, 48, 64, 128):
@@ -174,6 +193,7 @@ ROLE_ID = Qt.UserRole
 ROLE_SORT = Qt.UserRole + 1
 ROLE_PROGRESS = Qt.UserRole + 2
 ROLE_STATE = Qt.UserRole + 3
+ROLE_RETRY = Qt.UserRole + 4
 
 
 class SortItem(QTableWidgetItem):
@@ -186,35 +206,50 @@ class SortItem(QTableWidgetItem):
 
 
 class StatusDelegate(QStyledItemDelegate):
-    """Draws a progress bar in the Status column, like IDM."""
+    """Status column: a slim progress bar with the percentage beside it while downloading,
+    otherwise a colored dot and the status text."""
 
     def paint(self, painter, option, index):
         state = index.data(ROLE_STATE)
-        if state not in ('Downloading', 'Paused'):
-            super().paint(painter, option, index)
-            return
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
+        text = opt.text
         opt.text = ''
-        QApplication.style().drawControl(QStyle.CE_ItemViewItem, opt, painter)
+        # Draw the cell background with the table's own (stylesheet) style, so selection,
+        # hover and row lines match the other columns
+        style = option.widget.style() if option.widget else QApplication.style()
+        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, option.widget)
 
-        pct = max(0, min(100, int(index.data(ROLE_PROGRESS) or 0)))
-        r = QRectF(option.rect).adjusted(6, 5, -6, -5)
+        r = QRectF(option.rect).adjusted(10, 0, -10, 0)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(T['track']))
-        painter.drawRoundedRect(r, 3, 3)
-        if pct:
-            fill = QRectF(r)
-            fill.setWidth(r.width() * pct / 100)
-            painter.setBrush(QColor(T['accent'] if state == 'Downloading' else T['paused']))
-            painter.drawRoundedRect(fill, 3, 3)
-        painter.setPen(QColor('#ffffff') if pct >= 50 else QColor(T['text']))
-        f = QFont(option.font)
-        f.setPointSizeF(max(7.5, f.pointSizeF() - 0.5))
-        painter.setFont(f)
-        painter.drawText(r, Qt.AlignCenter, index.data(Qt.DisplayRole) or '')
+        fg = index.data(Qt.ForegroundRole)
+        pen_color = fg.color() if hasattr(fg, 'color') else QColor(T['text'])
+        if state in ('Downloading', 'Paused'):
+            pct = max(0, min(100, int(index.data(ROLE_PROGRESS) or 0)))
+            label_w = 92 if state == 'Paused' else 40
+            bar = QRectF(r.left(), r.center().y() - 3, max(20.0, r.width() - label_w - 8), 6)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(T['track']))
+            painter.drawRoundedRect(bar, 3, 3)
+            if pct:
+                fill = QRectF(bar)
+                fill.setWidth(bar.width() * pct / 100)
+                painter.setBrush(QColor(T['accent'] if state == 'Downloading' else T['paused']))
+                painter.drawRoundedRect(fill, 3, 3)
+            painter.setPen(QColor(T['muted'] if state == 'Paused' else T['text']))
+            painter.drawText(QRectF(bar.right() + 8, r.top(), label_w, r.height()),
+                             Qt.AlignVCenter | Qt.AlignLeft, text)
+        else:
+            dot = {'Completed': T['ok'], 'Error': T['err'], 'Queued': T['paused']}.get(state, T['paused'])
+            if index.data(ROLE_RETRY):
+                dot = T['warn']
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(dot))
+            painter.drawEllipse(QRectF(r.left(), r.center().y() - 4, 8, 8))
+            painter.setPen(pen_color)
+            painter.drawText(QRectF(r.left() + 16, r.top(), r.width() - 16, r.height()),
+                             Qt.AlignVCenter | Qt.AlignLeft, text)
         painter.restore()
 
 
@@ -396,12 +431,192 @@ class DownloadInfoDialog(QDialog):
         self.activateWindow()
 
 
+class ProgressWindow(QDialog):
+    """IDM-style window for one download: opens when the download starts, updates live,
+    and turns into a "Download complete" panel when it finishes. Closing it only hides
+    the window; the download keeps going."""
+
+    def __init__(self, task, mgr, on_closed):
+        super().__init__(None)
+        self.task, self.mgr, self.on_closed = task, mgr, on_closed
+        self.setWindowIcon(app_icon())
+        self.setWindowFlags(Qt.Window | Qt.WindowCloseButtonHint | Qt.WindowMinimizeButtonHint)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setMinimumWidth(520)
+        self._state = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.setSpacing(12)
+        self.icon = QLabel()
+        self.icon.setPixmap(file_icon(task.display_path).pixmap(36, 36))
+        self.icon.setAlignment(Qt.AlignTop)
+        head.addWidget(self.icon)
+        names = QVBoxLayout()
+        names.setSpacing(2)
+        self.name = QLabel()
+        self.name.setObjectName("title")
+        self.name.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.url = QLabel()
+        self.url.setObjectName("muted")
+        self.url.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        names.addWidget(self.name)
+        names.addWidget(self.url)
+        head.addLayout(names, 1)
+        lay.addLayout(head)
+
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(8)
+        self.bar.setRange(0, 100)
+        lay.addWidget(self.bar)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(6)
+        self.vals = {}
+        for i, key in enumerate(("Status", "Downloaded", "Speed", "Time left", "Size", "Saved to")):
+            k = QLabel(key)
+            k.setObjectName("muted")
+            v = QLabel()
+            v.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            if key == "Saved to":
+                v.setWordWrap(True)
+                grid.addWidget(k, 3, 0)
+                grid.addWidget(v, 3, 1, 1, 3)
+            else:
+                grid.addWidget(k, i // 2, (i % 2) * 2)
+                grid.addWidget(v, i // 2, (i % 2) * 2 + 1)
+            self.vals[key] = v
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        lay.addLayout(grid)
+
+        rule = QFrame()
+        rule.setFrameShape(QFrame.HLine)
+        rule.setObjectName("rule")
+        lay.addWidget(rule)
+
+        btns = QHBoxLayout()
+        self.b_folder = QPushButton("Open folder")
+        self.b_folder.clicked.connect(self._open_folder)
+        self.b_cancel = QPushButton("Cancel download")
+        self.b_cancel.setObjectName("danger")
+        self.b_cancel.clicked.connect(self._cancel)
+        self.b_pause = QPushButton("Pause")
+        self.b_pause.clicked.connect(self._pause_resume)
+        self.b_open = QPushButton("Open file")
+        self.b_open.setObjectName("primary")
+        self.b_open.clicked.connect(self._open_file)
+        self.b_close = QPushButton("Close")
+        self.b_close.clicked.connect(self.close)
+        for b in (self.b_folder, self.b_cancel, self.b_pause, self.b_open, self.b_close):
+            b.setAutoDefault(False)          # only "Open file" is highlighted, and only when done
+        btns.addWidget(self.b_folder)
+        btns.addWidget(self.b_cancel)
+        btns.addStretch(1)
+        btns.addWidget(self.b_pause)
+        btns.addWidget(self.b_open)
+        btns.addWidget(self.b_close)
+        lay.addLayout(btns)
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.update_view)
+        self.timer.start(500)
+        self.update_view()
+        self.adjustSize()
+
+    def update_view(self):
+        t = self.task
+        if t.task_id not in self.mgr.tasks:          # deleted from the list
+            self.close()
+            return
+        st = t.status
+        pct = t.current_progress
+        self.name.setText(t.display_name)
+        self.url.setText(t.url if len(t.url) < 90 else t.url[:60] + "…" + t.url[-25:])
+        self.url.setToolTip(t.url)
+        self.bar.setValue(pct)
+        done = st == 'Completed'
+        if self.bar.property('done') != done:
+            self.bar.setProperty('done', done)
+            self.bar.style().unpolish(self.bar)
+            self.bar.style().polish(self.bar)
+
+        if st == 'Error' and t.retryable:
+            status = "Waiting for network"
+        elif st == 'Error':
+            status = t.error or "Failed"
+        elif st == 'Downloading':
+            status = "Receiving data…" if t.downloaded else "Connecting…"
+        else:
+            status = {'Completed': "Download complete", 'Paused': "Paused", 'Queued': "Waiting to start"}.get(st, st)
+        size = t.total_size
+        self.vals["Status"].setText(status)
+        self.vals["Status"].setToolTip(t.error if st == 'Error' else "")
+        self.vals["Downloaded"].setText(
+            (human_size(t.downloaded) or "0 B") + (f"  ({pct}%)" if size else ""))
+        self.vals["Speed"].setText(f"{human_size(t.speed)}/s" if st == 'Downloading' and t.speed else "–")
+        self.vals["Time left"].setText(human_time(t.eta) if st == 'Downloading' and t.eta is not None else "–")
+        self.vals["Size"].setText(human_size(size) or "Unknown")
+        self.vals["Saved to"].setText(t.display_path)
+        self.setWindowTitle(f"{pct}% · {t.display_name}" if not done else f"Complete · {t.display_name}")
+
+        if st != self._state:
+            self._state = st
+            running = st in ('Downloading', 'Queued')
+            self.b_pause.setVisible(not done)
+            self.b_pause.setText("Pause" if running else "Resume")
+            self.b_cancel.setVisible(not done)
+            self.b_open.setVisible(done)
+            self.b_close.setText("Close" if done else "Hide")
+            self.b_close.setToolTip("" if done else "Hide this window. The download keeps going.")
+            if done:
+                self.icon.setPixmap(file_icon(t.display_path).pixmap(36, 36))
+                self.b_open.setDefault(True)
+                self.b_open.setFocus()
+                self.raise_()
+
+    def _pause_resume(self):
+        if self.task.status in ('Downloading', 'Queued'):
+            self.task.pause()
+        else:
+            self.task.resume()
+        self._state = None
+        self.update_view()
+
+    def _cancel(self):
+        if QMessageBox.question(self, "Cancel download",
+                                f"Stop downloading “{self.task.display_name}” and delete the partial file?",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            self.mgr.delete(self.task.task_id, delete_file=True)
+            self.close()
+
+    def _open_file(self):
+        if open_path(self.task.display_path):
+            self.close()
+        else:
+            QMessageBox.information(self, "Open file", "The file was moved or deleted.")
+
+    def _open_folder(self):
+        p = self.task.display_path
+        show_in_folder(p if os.path.exists(p) else os.path.dirname(p))
+
+    def closeEvent(self, e):
+        self.timer.stop()
+        self.on_closed(self.task.task_id)
+        super().closeEvent(e)
+
+
 class OptionsDialog(QDialog):
     def __init__(self, mgr, parent=None):
         super().__init__(parent)
         self.mgr = mgr
         s = mgr.settings
-        self.setWindowTitle("Options")
+        self.setWindowTitle("Settings")
         self.setMinimumWidth(560)
         lay = QVBoxLayout(self)
 
@@ -464,10 +679,13 @@ class OptionsDialog(QDialog):
         self.tray.setChecked(s['close_to_tray'])
         self.notify = QCheckBox("Notify me when a download finishes")
         self.notify.setChecked(s['notify_complete'])
+        self.progress_win = QCheckBox("Show a progress window when a download starts (like IDM)")
+        self.progress_win.setChecked(s.get('show_progress_window', True))
         self.logging = QCheckBox("Activity log (for troubleshooting): record and show it in the window")
         self.logging.setChecked(s.get('logging', False))
         f3.addWidget(self.tray)
         f3.addWidget(self.notify)
+        f3.addWidget(self.progress_win)
         f3.addWidget(self.logging)
         lay.addWidget(g3)
 
@@ -503,6 +721,7 @@ class OptionsDialog(QDialog):
             'logging': self.logging.isChecked(),
             'predownload': self.pre.isChecked(),
             'theme': self.theme.currentData(),
+            'show_progress_window': self.progress_win.isChecked(),
         })
         apply_theme(self.theme.currentData(), self.parent())
         self.accept()
@@ -518,6 +737,8 @@ class MainWindow(QMainWindow):
         self.rows = {}               # task_id -> [items per column]
         self.last_status = {}        # task_id -> status, to spot finished downloads
         self.open_dialogs = []
+        self.progress_windows = {}   # task_id -> ProgressWindow
+        self.loading = True          # don't pop progress windows for downloads restored at startup
         self.quitting = False
         self.tray_hint_shown = False
 
@@ -526,9 +747,8 @@ class MainWindow(QMainWindow):
         self.resize(1180, 680)
 
         self._build_actions()
-        self._build_toolbar()
-        self._build_menus()
         self._build_body()
+        self._build_toolbar()
         self._build_statusbar()
         self._build_tray()
 
@@ -548,6 +768,7 @@ class MainWindow(QMainWindow):
         for task in mgr.tasks.values():
             self._add_row(task)
             self.last_status[task.task_id] = task.status
+        self.loading = False
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -563,90 +784,143 @@ class MainWindow(QMainWindow):
                 a.setShortcut(QKeySequence(shortcut))
             a.setToolTip(tip or text)
             return a
-        self.a_add = act("Add URL", 'add', self.add_url, "Ctrl+N", "Add a download link (Ctrl+N)")
-        self.a_resume = act("Resume", 'resume', self.resume_selected, None, "Resume selected downloads")
-        self.a_stop = act("Stop", 'stop', self.stop_selected, None, "Stop selected downloads")
-        self.a_stopall = act("Stop All", 'stopall', self.mgr.pause_all, None, "Stop all downloads")
-        self.a_delete = act("Delete", 'delete', self.delete_selected, "Del", "Delete selected downloads")
-        self.a_clean = act("Delete Completed", 'clean', self.delete_completed, None,
+        self.a_add = act("Add URL", 'plus', self.add_url, "Ctrl+N", "Add a download link (Ctrl+N)")
+        self.a_resume = act("Resume", 'resume', self.resume_selected, "Ctrl+R", "Resume selected (Ctrl+R)")
+        self.a_stop = act("Pause", 'pause', self.stop_selected, "Ctrl+P", "Pause selected (Ctrl+P)")
+        self.a_stopall = act("Pause all", 'stopall', self.mgr.pause_all, None, "Pause all downloads")
+        self.a_delete = act("Delete", 'delete', self.delete_selected, "Del", "Delete selected (Del)")
+        self.a_clean = act("Clear completed", 'clean', self.delete_completed, None,
                            "Remove finished downloads from the list (asks whether to keep the files)")
-        self.a_folder = act("Open Folder", 'folder', self.open_folder, None, "Open the download folder")
-        self.a_options = act("Options", 'options', self.show_options, None, "Settings")
+        self.a_folder = act("Open download folder", 'folder', self.open_folder, None, "Open the download folder")
+        self.a_options = act("Settings", 'options', self.show_options, "Ctrl+,", "Settings (Ctrl+,)")
+        self.a_progress = act("Show progress", 'downloading', self.show_progress_selected, None,
+                              "Show the progress window")
+        for a in (self.a_add, self.a_resume, self.a_stop, self.a_delete, self.a_options):
+            self.addAction(a)          # keyboard shortcuts work without a menu bar
         self._paint_action_icons()
 
     def _paint_action_icons(self):
-        for a, name in ((self.a_add, 'add'), (self.a_delete, 'delete'), (self.a_clean, 'clean'),
-                        (self.a_folder, 'folder'), (self.a_options, 'options')):
+        for a, name in ((self.a_delete, 'delete'), (self.a_clean, 'clean'), (self.a_folder, 'folder'),
+                        (self.a_options, 'options'), (self.a_resume, 'resume'), (self.a_stop, 'pause'),
+                        (self.a_stopall, 'stopall'), (self.a_progress, 'downloading')):
             a.setIcon(svg_icon(name))
-        self.a_resume.setIcon(svg_icon('resume', '#1f9d55' if T.get('mode') != 'dark' else '#4cc38a'))
-        self.a_stop.setIcon(svg_icon('stop', '#d64545' if T.get('mode') != 'dark' else '#ff7070'))
-        self.a_stopall.setIcon(svg_icon('stopall', '#d64545' if T.get('mode') != 'dark' else '#ff7070'))
+        self.a_add.setIcon(svg_icon('plus', T['on_accent']))
+        if hasattr(self, 'add_btn'):
+            self.add_btn.setIcon(svg_icon('plus', T['on_accent']))
+        if hasattr(self, 'more_btn'):
+            self.more_btn.setIcon(svg_icon('more'))
+            self.search.setPlaceholderText("Search downloads")
+            self.search_icon.setIcon(svg_icon('search', T['muted']))
 
     def theme_changed(self):
         """Called after switching light/dark: repaint icons and rows that draw their own colors."""
         self._paint_action_icons()
-        self.sidebar.topLevelItem(0).setIcon(0, svg_icon('all', T['accent']))
-        for i in range(self.sidebar.topLevelItem(0).childCount()):
-            self.sidebar.topLevelItem(0).child(i).setIcon(0, svg_icon('folder', T['folder']))
+        self._paint_sidebar_icons()
         self.refresh()
 
     def _build_toolbar(self):
         tb = QToolBar("Main")
+        tb.setObjectName("main")
         tb.setMovable(False)
-        tb.setIconSize(QSize(26, 26))
-        tb.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        for a in (self.a_add, self.a_resume, self.a_stop, self.a_stopall):
+        tb.setFloatable(False)
+        tb.setIconSize(QSize(18, 18))
+        tb.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        tb.setContextMenuPolicy(Qt.PreventContextMenu)
+
+        add = self.add_btn = QPushButton("  Add URL")
+        add.setObjectName("primary")
+        add.setToolTip(self.a_add.toolTip())
+        add.clicked.connect(self.add_url)
+        add.setCursor(Qt.PointingHandCursor)
+        tb.addWidget(add)
+        tb.addSeparator()
+        for a in (self.a_resume, self.a_stop, self.a_stopall):
             tb.addAction(a)
         tb.addSeparator()
         for a in (self.a_delete, self.a_clean):
             tb.addAction(a)
-        tb.addSeparator()
-        for a in (self.a_folder, self.a_options):
-            tb.addAction(a)
-        self.addToolBar(tb)
 
-    def _build_menus(self):
-        mb = self.menuBar()
-        m = mb.addMenu("&Tasks")
-        m.addAction(self.a_add)
-        m.addSeparator()
-        exit_a = QAction("Exit", self)
-        exit_a.triggered.connect(self.quit_app)
-        m.addAction(exit_a)
-        m = mb.addMenu("&Downloads")
-        for a in (self.a_resume, self.a_stop, self.a_stopall, self.a_delete, self.a_clean):
-            m.addAction(a)
-        m = mb.addMenu("&View")
-        self.a_log = QAction("Activity Log", self, checkable=True,
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(spacer)
+
+        self.search = QLineEdit()
+        self.search.setObjectName("search")
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedWidth(240)
+        self.search.setAccessibleName("Search downloads")
+        self.search_icon = self.search.addAction(svg_icon('search'), QLineEdit.LeadingPosition)
+        self.search.textChanged.connect(lambda *_: self._apply_filter())
+        tb.addWidget(self.search)
+        tb.addSeparator()
+        tb.addAction(self.a_folder)
+        tb.addAction(self.a_options)
+
+        more = QMenu(self)
+        self.a_log = QAction("Activity log", self, checkable=True,
                              checked=bool(self.mgr.settings.get('logging', False)))
         self.a_log.toggled.connect(self.set_logging)
-        m.addAction(self.a_log)
-        m.addAction(self.a_options)
+        more.addAction(self.a_log)
+        more.addSeparator()
+        exit_a = more.addAction("Exit MyDownloader")
+        exit_a.triggered.connect(self.quit_app)
+        self.more_btn = QtWidgets.QToolButton()
+        self.more_btn.setToolTip("More")
+        self.more_btn.setAccessibleName("More")
+        self.more_btn.setMenu(more)
+        self.more_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        tb.addWidget(self.more_btn)
+        for w in tb.findChildren(QtWidgets.QToolButton):
+            w.setCursor(Qt.PointingHandCursor)
+        self.addToolBar(tb)
+        self._paint_action_icons()
 
     def _build_body(self):
         self.sidebar = QTreeWidget()
+        self.sidebar.setObjectName("nav")
         self.sidebar.setHeaderHidden(True)
-        self.sidebar.setIndentation(14)
-        self.sidebar.setMinimumWidth(170)
-        self.sidebar.setMaximumWidth(240)
-        all_item = QTreeWidgetItem(["All Downloads"])
-        all_item.setIcon(0, svg_icon('all', T['accent']))
-        all_item.setData(0, ROLE_ID, ('all', None))
-        for cat in ['General'] + list(CATEGORIES):
-            child = QTreeWidgetItem([cat])
-            child.setIcon(0, svg_icon('folder', T['folder']))
-            child.setData(0, ROLE_ID, ('cat', cat))
-            all_item.addChild(child)
-        unfinished = QTreeWidgetItem(["Unfinished"])
-        unfinished.setIcon(0, svg_icon('unfinished', '#d97706'))
-        unfinished.setData(0, ROLE_ID, ('unfinished', None))
-        finished = QTreeWidgetItem(["Finished"])
-        finished.setIcon(0, svg_icon('finished', '#1f9d55'))
-        finished.setData(0, ROLE_ID, ('finished', None))
-        self.sidebar.addTopLevelItems([all_item, unfinished, finished])
-        all_item.setExpanded(True)
-        self.sidebar.setCurrentItem(all_item)
+        self.sidebar.setColumnCount(2)
+        self.sidebar.setRootIsDecorated(False)
+        self.sidebar.setIndentation(0)
+        self.sidebar.setMinimumWidth(190)
+        self.sidebar.setMaximumWidth(260)
+        self.sidebar.setIconSize(QSize(16, 16))
+        self.sidebar.header().setStretchLastSection(False)
+        self.sidebar.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.sidebar.header().setSectionResizeMode(1, QHeaderView.Fixed)
+        self.sidebar.header().resizeSection(1, 40)
+        self.nav = {}
+
+        def nav_item(text, key, icon):
+            it = QTreeWidgetItem([text, ""])
+            it.setData(0, ROLE_ID, key)
+            it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+            it.setData(0, ROLE_SORT, icon)
+            self.nav[key] = it
+            return it
+
+        def heading(text):
+            it = QTreeWidgetItem([text.upper(), ""])
+            it.setFlags(Qt.NoItemFlags)
+            f = it.font(0)
+            f.setPointSizeF(max(7.5, f.pointSizeF() - 1.5))
+            f.setBold(True)
+            it.setFont(0, f)
+            it.setData(0, ROLE_STATE, 'heading')
+            return it
+
+        items = [nav_item("All downloads", ('all', None), 'all'),
+                 nav_item("Downloading", ('downloading', None), 'downloading'),
+                 nav_item("Completed", ('finished', None), 'finished'),
+                 nav_item("Unfinished", ('unfinished', None), 'unfinished'),
+                 nav_item("Failed", ('failed', None), 'failed'),
+                 heading("Categories")]
+        for cat in list(CATEGORIES) + ['General']:
+            items.append(nav_item(cat, ('cat', cat), 'tag'))
+        self.sidebar.addTopLevelItems(items)
+        self.sidebar.setCurrentItem(items[0])
         self.sidebar.currentItemChanged.connect(lambda *_: self._apply_filter())
+        self._paint_sidebar_icons()
 
         self.table = QTableWidget(0, len(COLS))
         self.table.setHorizontalHeaderLabels(COLS)
@@ -654,20 +928,22 @@ class MainWindow(QMainWindow):
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setShowGrid(False)
-        self.table.setAlternatingRowColors(True)
+        self.table.setAlternatingRowColors(False)
         self.table.setWordWrap(False)
+        self.table.setMouseTracking(True)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(28)
+        self.table.verticalHeader().setDefaultSectionSize(38)
         self.table.setIconSize(QSize(18, 18))
         self.table.setItemDelegateForColumn(C_STATUS, StatusDelegate(self.table))
         # Every column can be resized by dragging the line between headers; widths are remembered
         h = self.table.horizontalHeader()
         h.setHighlightSections(False)
+        h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         h.setSectionResizeMode(QHeaderView.Interactive)
         h.setStretchLastSection(True)
         h.setMinimumSectionSize(50)
         widths = self.mgr.settings.get('column_widths') or []
-        defaults = [340, 95, 150, 100, 110, 165]
+        defaults = [360, 90, 170, 95, 105, 160]
         for col, w in enumerate(defaults):
             ok = col < len(widths) and isinstance(widths[col], int) and widths[col] >= 50
             self.table.setColumnWidth(col, widths[col] if ok else w)
@@ -681,7 +957,7 @@ class MainWindow(QMainWindow):
         self.table.itemSelectionChanged.connect(self._update_actions)
         self.table.cellDoubleClicked.connect(self._double_click)
 
-        self.empty_hint = QLabel("No downloads yet.\nClick Add URL, or download something in Chrome.",
+        self.empty_hint = QLabel("No downloads yet\n\nClick Add URL, or download something in Chrome.",
                                  self.table.viewport())
         self.empty_hint.setAlignment(Qt.AlignCenter)
         self.empty_hint.setObjectName("hint")
@@ -703,7 +979,8 @@ class MainWindow(QMainWindow):
         main.addWidget(self.sidebar)
         main.addWidget(right)
         main.setStretchFactor(1, 1)
-        main.setSizes([190, 990])
+        main.setSizes([210, 970])
+        main.setHandleWidth(1)
         self.setCentralWidget(main)
 
     def _build_statusbar(self):
@@ -719,13 +996,13 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.ext_label)
 
     def _update_status_label(self):
-        tools = ["aria2c ✓" if find_aria2c() else "aria2c ✗",
-                 "ffmpeg ✓" if find_ffmpeg() else "ffmpeg ✗",
-                 "deno ✓" if find_deno() else "deno ✗"]
-        if LEGACY:
-            tools.pop()        # Deno doesn't exist for Windows 7 / 32-bit, so don't nag about it
-        ext = "Chrome extension: connected" if self.mgr.server_ok else "Chrome extension: not listening"
-        self.ext_label.setText(ext + "   ·   " + "   ".join(tools))
+        tools = [("aria2c", find_aria2c()), ("ffmpeg", find_ffmpeg())]
+        if not LEGACY:      # Deno doesn't exist for Windows 7 / 32-bit, so don't nag about it
+            tools.append(("deno", find_deno()))
+        missing = [n for n, ok in tools if not ok]
+        ext = "● Chrome connected" if self.mgr.server_ok else "○ Chrome not connected"
+        self.ext_label.setText(ext + ("   ·   Missing: " + ", ".join(missing) if missing else ""))
+        self.ext_label.setToolTip("\n".join(f"{n}: {'found' if ok else 'not found'}" for n, ok in tools))
 
     def _build_tray(self):
         self.tray = None
@@ -765,6 +1042,9 @@ class MainWindow(QMainWindow):
         self._fill_row(task, items)
         self.table.setSortingEnabled(True)
         self._apply_filter()
+        # Like IDM: a new download that starts right away gets its own progress window
+        if not self.loading and task.status in ('Downloading', 'Queued'):
+            self.open_progress(task)
 
     def _remove_row(self, task_id):
         items = self.rows.pop(task_id, None)
@@ -788,7 +1068,7 @@ class MainWindow(QMainWindow):
         if st == 'Downloading':
             text = f"{task.current_progress}%"
         elif st == 'Paused':
-            text = f"Paused · {task.current_progress}%" if task.current_progress else "Paused"
+            text = f"{task.current_progress}% · Paused" if task.current_progress else "Paused"
         elif st == 'Completed':
             text = "Complete"
         elif st == 'Error' and task.retryable:
@@ -796,6 +1076,7 @@ class MainWindow(QMainWindow):
         else:
             text = st
         s.setText(text)
+        s.setData(ROLE_RETRY, bool(st == 'Error' and task.retryable))
         s.setData(ROLE_SORT, {'Downloading': 0, 'Queued': 1, 'Paused': 2, 'Error': 3,
                               'Completed': 4}.get(st, 5) * 1000 - task.current_progress)
         color = {'Error': T['err'], 'Completed': T['ok']}.get(st, T['text'])
@@ -811,7 +1092,9 @@ class MainWindow(QMainWindow):
         items[C_RATE].setData(ROLE_SORT, task.speed if active else 0)
 
         dt = QDateTime.fromSecsSinceEpoch(int(task.date_added))
-        items[C_DATE].setText(dt.toString("MMM d, yyyy  h:mm AP"))
+        items[C_DATE].setText(dt.toString("MMM d, yyyy · h:mm AP"))
+        for col in (C_SIZE, C_LEFT, C_RATE, C_DATE):
+            items[col].setForeground(QColor(T['muted']))
         items[C_DATE].setData(ROLE_SORT, task.date_added)
 
     def refresh(self):
@@ -836,7 +1119,8 @@ class MainWindow(QMainWindow):
                     items[C_NAME].setIcon(file_icon(task.display_path))
         self.table.setSortingEnabled(True)
         speed = f" · {human_size(total_speed)}/s" if total_speed > 0 else ""
-        self.speed_label.setText(f"{active} downloading{speed}   " if active else "")
+        self.speed_label.setText(f"↓ {active} downloading{speed}" if active else "")
+        self._update_counts()
         if self.tray:
             self.tray.setToolTip(f"{APP_NAME}\n" + (f"{active} downloading{speed}" if active else "Idle"))
         self._apply_filter()
@@ -851,20 +1135,47 @@ class MainWindow(QMainWindow):
             self.tray.showMessage("Download failed", f"{task.display_name}\n{task.error[:120]}",
                                   QSystemTrayIcon.Warning, 6000)
 
+    @staticmethod
+    def _matches(task, mode, cat):
+        return (mode == 'all'
+                or (mode == 'cat' and task.category == cat)
+                or (mode == 'downloading' and task.status in ('Downloading', 'Queued'))
+                or (mode == 'unfinished' and task.status != 'Completed')
+                or (mode == 'finished' and task.status == 'Completed')
+                or (mode == 'failed' and task.status == 'Error' and not task.retryable))
+
+    def _update_counts(self):
+        tasks = list(self.mgr.tasks.values())
+        for (mode, cat), it in self.nav.items():
+            n = sum(1 for t in tasks if not t.awaiting and self._matches(t, mode, cat))
+            it.setText(1, str(n) if n else "")
+
+    def _paint_sidebar_icons(self):
+        colors = {'failed': T['err'], 'finished': T['ok'], 'downloading': T['accent']}
+        for (mode, cat), it in self.nav.items():
+            it.setIcon(0, svg_icon(it.data(0, ROLE_SORT), colors.get(mode, T['muted'])))
+            it.setForeground(1, QColor(T['faint']))
+        for i in range(self.sidebar.topLevelItemCount()):
+            it = self.sidebar.topLevelItem(i)
+            if it.data(0, ROLE_STATE) == 'heading':
+                it.setForeground(0, QColor(T['faint']))
+
     def _apply_filter(self):
         cur = self.sidebar.currentItem()
-        mode, cat = cur.data(0, ROLE_ID) if cur else ('all', None)
+        mode, cat = (cur.data(0, ROLE_ID) or ('all', None)) if cur else ('all', None)
+        query = self.search.text().strip().lower() if hasattr(self, 'search') else ''
         visible = 0
         for tid, items in self.rows.items():
             task = self.mgr.tasks.get(tid)
             if not task:
                 continue
-            show = (mode == 'all'
-                    or (mode == 'cat' and task.category == cat)
-                    or (mode == 'unfinished' and task.status != 'Completed')
-                    or (mode == 'finished' and task.status == 'Completed'))
+            show = self._matches(task, mode, cat) and (not query or query in task.display_name.lower())
             self.table.setRowHidden(items[0].row(), not show)
             visible += show
+        if not self.rows:
+            self.empty_hint.setText("No downloads yet\n\nClick Add URL, or download something in Chrome.")
+        else:
+            self.empty_hint.setText("Nothing matches your search." if query else "Nothing here yet.")
         self.empty_hint.setVisible(visible == 0)
         self.empty_hint.resize(self.table.viewport().size())
 
@@ -889,6 +1200,28 @@ class MainWindow(QMainWindow):
         self.a_stopall.setEnabled(any(t.status == 'Downloading' for t in self.mgr.tasks.values()))
         self.a_clean.setEnabled(any(t.status == 'Completed' for t in self.mgr.tasks.values()))
 
+    # ---------------- Progress windows ----------------
+    def open_progress(self, task, force=False):
+        if not force and not self.mgr.settings.get('show_progress_window', True):
+            return
+        w = self.progress_windows.get(task.task_id)
+        if w is None:
+            w = ProgressWindow(task, self.mgr, lambda tid: self.progress_windows.pop(tid, None))
+            self.progress_windows[task.task_id] = w
+            # Cascade new windows a little so several downloads don't stack exactly
+            n = len(self.progress_windows) - 1
+            scr = QGuiApplication.primaryScreen().availableGeometry()
+            w.adjustSize()
+            w.move(scr.center().x() - w.width() // 2 + 28 * (n % 6),
+                   scr.center().y() - w.height() // 2 + 28 * (n % 6))
+        w.show()
+        w.raise_()
+        w.activateWindow()
+
+    def show_progress_selected(self):
+        for t in self.selected_tasks()[:5]:
+            self.open_progress(t, force=True)
+
     # ---------------- Actions ----------------
     def add_url(self):
         self.show_window()
@@ -901,6 +1234,7 @@ class MainWindow(QMainWindow):
     def resume_selected(self):
         for t in self.selected_tasks():
             t.resume()
+            self.open_progress(t)
         self.refresh()
 
     def stop_selected(self):
@@ -985,10 +1319,11 @@ class MainWindow(QMainWindow):
         if task.status == 'Completed':
             if not open_path(task.output_path):
                 QMessageBox.information(self, "Open", "The file was moved or deleted.")
-        elif task.status in ('Paused', 'Queued', 'Error'):
-            task.resume()
-        elif task.status == 'Downloading':
-            task.pause()
+        else:
+            # Double-clicking an unfinished download shows its progress window (like IDM)
+            if task.status in ('Paused', 'Error'):
+                task.resume()
+            self.open_progress(task, force=True)
 
     def _context_menu(self, pos):
         tasks = self.selected_tasks()
@@ -998,7 +1333,9 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         if t.status == 'Completed':
             m.addAction("Open", lambda: open_path(t.output_path))
-        m.addAction(svg_icon('folder'), "Open Folder",
+        else:
+            m.addAction(self.a_progress)
+        m.addAction(svg_icon('folder'), "Open folder",
                     lambda: show_in_folder(t.display_path if os.path.exists(t.display_path)
                                            else os.path.dirname(t.display_path)))
         m.addSeparator()
@@ -1007,9 +1344,9 @@ class MainWindow(QMainWindow):
         if any(x.status in ('Downloading', 'Queued') for x in tasks):
             m.addAction(self.a_stop)
         m.addSeparator()
-        m.addAction("Copy Link", lambda: QGuiApplication.clipboard().setText(t.url))
+        m.addAction("Copy link", lambda: QGuiApplication.clipboard().setText(t.url))
         if t.error:
-            m.addAction("Show Error", lambda: QMessageBox.warning(self, "Download error", t.error))
+            m.addAction("Show error", lambda: QMessageBox.warning(self, "Download error", t.error))
         m.addSeparator()
         m.addAction(self.a_delete)
         run(m, self.table.viewport().mapToGlobal(pos))
@@ -1063,75 +1400,102 @@ class MainWindow(QMainWindow):
 # THEMES (light / dark). T always holds the colors of the active theme.
 # ============================================================
 THEMES = {
-    'light': dict(bg='#f5f7fa', surface='#ffffff', alt='#f8fafc', text='#1f2933', muted='#52606d',
-                  faint='#8a96a3', border='#e1e6ec', border2='#cfd7e1', hover='#eef3fb', press='#dfe9f8',
-                  sel='#d6e4fb', seltext='#10233f', navsel='#e3edfc', disabled='#a6b0bb', icon='#3b4a5e',
-                  track='#e6ebf2', ok='#1f7a3d', err='#c62828', paused='#9aa4b2', accent=ACCENT,
-                  accent_hover='#1a5fd0', readonly='#f5f7fa', folder='#d9a520'),
-    'dark': dict(bg='#1b1d21', surface='#23262b', alt='#26292f', text='#e4e7eb', muted='#a1a9b4',
-                 faint='#6f7883', border='#33373e', border2='#454b54', hover='#2c3138', press='#353b44',
-                 sel='#27426c', seltext='#ffffff', navsel='#2a3a55', disabled='#5d6570', icon='#c9d1db',
-                 track='#383d45', ok='#4cc38a', err='#ff7070', paused='#6f7883', accent='#3b82f6',
-                 accent_hover='#4b8ff7', readonly='#1f2226', folder='#e0b13a'),
+    'light': dict(bg='#f6f7f9', surface='#ffffff', alt='#fafbfc', text='#0f172a', muted='#5b6675',
+                  faint='#8a94a3', border='#e3e7ec', border2='#cfd6de', hover='#f1f4f7', press='#e6ebf0',
+                  sel='#def5f1', seltext='#042f2e', navsel='#e6f6f4', disabled='#a3acb8', icon='#334155',
+                  track='#e2e8f0', ok='#15803d', err='#b91c1c', warn='#b45309', paused='#94a3b8',
+                  accent=ACCENT, accent_hover='#0f766e', on_accent='#ffffff', readonly='#f6f7f9',
+                  folder='#d9a520', focus='#0d9488'),
+    'dark': dict(bg='#111315', surface='#181b1e', alt='#1b1e22', text='#e7eaee', muted='#a0a8b3',
+                 faint='#6b7480', border='#262a2f', border2='#363c43', hover='#21252a', press='#2a2f35',
+                 sel='#134e4a', seltext='#ffffff', navsel='#16302e', disabled='#5a626c', icon='#cdd4dc',
+                 track='#2a3036', ok='#4ade80', err='#f87171', warn='#fbbf24', paused='#6b7480',
+                 accent='#2dd4bf', accent_hover='#5eead4', on_accent='#042f2e', readonly='#15181b',
+                 folder='#e0b13a', focus='#2dd4bf'),
 }
 T = dict(THEMES['light'])
+
+UI_FONT = '"Segoe UI Variable Text", "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif'
 
 
 def build_style():
     c = T
     return f"""
+* {{ font-family: {UI_FONT}; }}
 QMainWindow, QDialog {{ background: {c['bg']}; color: {c['text']}; }}
-QMenuBar {{ background: {c['surface']}; color: {c['text']}; }}
-QMenuBar::item:selected {{ background: {c['navsel']}; }}
-QLabel, QCheckBox, QRadioButton, QTreeWidget, QTableWidget {{ color: {c['text']}; }}
+QLabel, QCheckBox, QRadioButton {{ color: {c['text']}; }}
 QLabel#muted {{ color: {c['muted']}; }}
+QLabel#title {{ font-size: 15px; font-weight: 600; }}
 QLabel#hint {{ color: {c['faint']}; font-size: 13px; }}
-QFrame#rule {{ color: {c['border']}; }}
-QToolBar {{ background: {c['surface']}; border: 0; border-bottom: 1px solid {c['border']}; padding: 4px 6px; spacing: 2px; }}
-QToolBar QToolButton {{ color: {c['text']}; padding: 4px 8px; border-radius: 6px; min-width: 64px; }}
-QToolBar QToolButton:hover {{ background: {c['hover']}; }}
-QToolBar QToolButton:pressed {{ background: {c['press']}; }}
-QToolBar QToolButton:disabled {{ color: {c['disabled']}; }}
-QToolBar::separator {{ background: {c['border']}; width: 1px; margin: 6px 6px; }}
-QTreeWidget {{ background: {c['surface']}; border: 0; border-right: 1px solid {c['border']}; padding-top: 6px; outline: 0; }}
-QTreeWidget::item {{ padding: 5px 4px; border-radius: 4px; }}
-QTreeWidget::item:selected {{ background: {c['navsel']}; color: {c['seltext']}; }}
-QTableWidget {{ background: {c['surface']}; alternate-background-color: {c['alt']}; border: 0; outline: 0;
-    selection-background-color: {c['sel']}; selection-color: {c['seltext']}; }}
-QHeaderView::section {{ background: {c['bg']}; color: {c['muted']}; border: 0; border-bottom: 1px solid {c['border']};
-    border-right: 1px solid {c['border']}; padding: 6px 8px; font-weight: 600; }}
-QHeaderView::section:hover {{ background: {c['hover']}; }}
-QTableCornerButton::section {{ background: {c['bg']}; border: 0; }}
-QPlainTextEdit#log {{ background: #16171a; color: #a9dc76; border: 0; border-top: 1px solid {c['border']};
-    font-family: Consolas, "Cascadia Mono", monospace; font-size: 9pt; }}
-QStatusBar {{ background: {c['surface']}; border-top: 1px solid {c['border']}; color: {c['muted']}; }}
-QStatusBar QLabel {{ padding: 0 6px; color: {c['muted']}; }}
+QFrame#rule {{ color: {c['border']}; background: {c['border']}; max-height: 1px; border: 0; }}
+
+QToolBar#main {{ background: {c['surface']}; border: 0; border-bottom: 1px solid {c['border']};
+    padding: 8px 12px; spacing: 4px; }}
+QToolBar#main QToolButton {{ color: {c['text']}; padding: 6px; border-radius: 6px; min-width: 22px;
+    min-height: 22px; }}
+QToolBar#main QToolButton:hover {{ background: {c['hover']}; }}
+QToolBar#main QToolButton:pressed {{ background: {c['press']}; }}
+QToolBar#main QToolButton:focus {{ outline: 0; border: 2px solid {c['focus']}; padding: 4px; }}
+QToolBar#main QToolButton::menu-indicator {{ image: none; width: 0; }}
+QToolBar::separator {{ background: {c['border']}; width: 1px; margin: 6px 8px; }}
+QLineEdit#search {{ background: {c['bg']}; border: 1px solid {c['border']}; border-radius: 8px;
+    padding: 5px 6px; }}
+QLineEdit#search:focus {{ border-color: {c['focus']}; background: {c['surface']}; }}
+
+QTreeWidget#nav {{ background: {c['bg']}; border: 0; border-right: 1px solid {c['border']}; padding: 10px 8px;
+    outline: 0; color: {c['text']}; }}
+QTreeWidget#nav::item {{ padding: 6px 6px; border: 0; }}
+QTreeWidget#nav::item:hover {{ background: {c['hover']}; }}
+QTreeWidget#nav::item:selected {{ background: {c['navsel']}; color: {c['seltext'] if c.get('mode') == 'dark' else c['accent_hover']}; }}
+QTreeWidget#nav::item:disabled {{ padding-top: 14px; }}
+
+QTableWidget {{ background: {c['surface']}; border: 0; outline: 0; color: {c['text']};
+    selection-background-color: {c['sel']}; selection-color: {c['seltext']}; gridline-color: transparent; }}
+QTableWidget::item {{ border-bottom: 1px solid {c['border']}; padding-left: 8px; }}
+QTableWidget::item:hover {{ background: {c['hover']}; }}
+QTableWidget::item:selected {{ background: {c['sel']}; color: {c['seltext']}; }}
+QHeaderView::section {{ background: {c['surface']}; color: {c['muted']}; border: 0;
+    border-bottom: 1px solid {c['border']}; padding: 8px 8px; font-weight: 600; font-size: 12px; }}
+QHeaderView::section:hover {{ color: {c['text']}; }}
+QTableCornerButton::section {{ background: {c['surface']}; border: 0; }}
+
+QPlainTextEdit#log {{ background: #0d0f11; color: #9be3b0; border: 0; border-top: 1px solid {c['border']};
+    font-family: Consolas, "Cascadia Mono", monospace; font-size: 9pt; padding: 6px; }}
+QStatusBar {{ background: {c['surface']}; border-top: 1px solid {c['border']}; color: {c['muted']}; min-height: 26px; }}
+QStatusBar::item {{ border: 0; }}
+QStatusBar QLabel {{ padding: 0 10px; color: {c['muted']}; font-size: 12px; }}
 QSplitter::handle {{ background: {c['border']}; }}
-QSplitter::handle:horizontal {{ width: 1px; }}
-QSplitter::handle:vertical {{ height: 1px; }}
-QGroupBox {{ font-weight: 600; border: 1px solid {c['border']}; border-radius: 8px; margin-top: 12px;
-    padding: 12px 10px 8px 10px; background: {c['surface']}; color: {c['text']}; }}
-QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {c['text']}; }}
+
+QGroupBox {{ font-weight: 600; border: 1px solid {c['border']}; border-radius: 10px; margin-top: 14px;
+    padding: 14px 12px 10px 12px; background: {c['surface']}; color: {c['text']}; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {c['text']}; }}
 QLineEdit {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border2']}; border-radius: 6px;
-    padding: 5px 7px; min-height: 18px; selection-background-color: {c['accent']}; selection-color: #ffffff; }}
-QLineEdit:focus {{ border-color: {c['accent']}; }}
+    padding: 6px 8px; min-height: 18px; selection-background-color: {c['accent']}; selection-color: {c['on_accent']}; }}
+QLineEdit:focus {{ border-color: {c['focus']}; }}
 QLineEdit[readOnly="true"] {{ background: {c['readonly']}; color: {c['muted']}; }}
-QComboBox, QSpinBox {{ min-height: 24px; padding-left: 6px; }}
+QComboBox, QSpinBox {{ min-height: 26px; padding-left: 6px; }}
 QPushButton {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border2']}; border-radius: 6px;
-    padding: 6px 16px; }}
+    padding: 7px 16px; min-height: 18px; }}
 QPushButton:hover {{ background: {c['hover']}; }}
-QPushButton#primary, QPushButton:default {{ background: {c['accent']}; color: #ffffff; border-color: {c['accent']};
-    font-weight: 600; }}
-QPushButton#primary:hover, QPushButton:default:hover {{ background: {c['accent_hover']}; }}
+QPushButton:pressed {{ background: {c['press']}; }}
+QPushButton:focus {{ border-color: {c['focus']}; }}
+QPushButton#primary, QPushButton:default {{ background: {c['accent']}; color: {c['on_accent']};
+    border-color: {c['accent']}; font-weight: 600; }}
+QPushButton#primary:hover, QPushButton:default:hover {{ background: {c['accent_hover']};
+    border-color: {c['accent_hover']}; }}
 QPushButton#danger {{ color: {c['err']}; }}
-QProgressBar {{ background: {c['track']}; border: 0; border-radius: 3px; }}
-QProgressBar::chunk {{ background: {c['accent']}; border-radius: 3px; }}
-QMenu {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border2']}; padding: 4px; }}
-QMenu::item {{ padding: 6px 22px 6px 26px; border-radius: 4px; }}
-QMenu::item:selected {{ background: {c['navsel']}; color: {c['seltext']}; }}
+QToolBar#main QPushButton#primary {{ padding: 6px 14px; }}
+QProgressBar {{ background: {c['track']}; border: 0; border-radius: 4px; }}
+QProgressBar::chunk {{ background: {c['accent']}; border-radius: 4px; }}
+QProgressBar[done="true"]::chunk {{ background: {c['ok']}; }}
+QMenu {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border2']}; border-radius: 8px;
+    padding: 4px; }}
+QMenu::item {{ padding: 7px 24px 7px 28px; border-radius: 5px; }}
+QMenu::item:selected {{ background: {c['hover']}; color: {c['text']}; }}
 QMenu::item:disabled {{ color: {c['disabled']}; }}
 QMenu::separator {{ height: 1px; background: {c['border']}; margin: 4px 6px; }}
-QToolTip {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border2']}; padding: 4px; }}
+QToolTip {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border2']}; padding: 5px 7px;
+    border-radius: 6px; }}
 QScrollBar:vertical {{ background: transparent; width: 11px; margin: 0; }}
 QScrollBar::handle:vertical {{ background: {c['border2']}; border-radius: 4px; min-height: 30px; margin: 2px; }}
 QScrollBar:horizontal {{ background: transparent; height: 11px; margin: 0; }}
