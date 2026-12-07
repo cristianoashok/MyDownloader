@@ -32,13 +32,13 @@
         --accent:#2dd4bf; --err:#f87171; }
     }
     .dots { width:${SIZE}px; height:${SIZE}px; border-radius:50%; border:0; padding:0; cursor:pointer;
-      display:flex; align-items:center; justify-content:center; background:rgba(15,23,42,.62);
-      box-shadow:0 1px 4px rgba(0,0,0,.35); opacity:0; pointer-events:none;
-      transition:opacity .18s ease, background-color .15s ease; }
+      display:flex; align-items:center; justify-content:center; background:transparent;
+      opacity:0; pointer-events:none; transition:opacity .18s ease, transform .15s ease; }
     .dots.show { opacity:1; pointer-events:auto; }
-    .dots:hover, .dots[aria-expanded="true"] { background:rgba(13,148,136,.92); }
+    .dots:hover, .dots[aria-expanded="true"] { transform:scale(1.15); }
     .dots:focus-visible { outline:2px solid #2dd4bf; outline-offset:2px; opacity:1; pointer-events:auto; }
-    .dots svg { width:16px; height:16px; display:block; }
+    /* Just the three dots; a soft shadow keeps them visible on bright videos */
+    .dots svg { width:20px; height:20px; display:block; filter:drop-shadow(0 0 2px rgba(0,0,0,.85)); }
     .menu { position:absolute; top:${SIZE + 6}px; right:0; width:340px; max-height:60vh; overflow-y:auto;
       background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:10px;
       box-shadow:0 10px 30px rgba(0,0,0,.28); font:13px/1.45 "Segoe UI Variable Text","Segoe UI",Inter,Arial,sans-serif;
