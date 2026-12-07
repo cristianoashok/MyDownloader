@@ -92,8 +92,14 @@ YOUTUBE_RUNTIME_HINT = ("YouTube needs Deno to work. Download deno.exe (deno.com
                         "MyDownloader, like ffmpeg.exe, then try again.")
 
 
+LEGACY_BUILD = sys.version_info < (3, 9)     # the Windows 7 / 32-bit build runs on Python 3.8
+
+
 def friendly_ytdlp_error(err):
     """Turn yt-dlp's YouTube JS-runtime failure into something actionable."""
+    if LEGACY_BUILD and ('youtube' in err.lower() or 'Requested format is not available' in err):
+        return ("YouTube isn't supported on the Windows 7 build: it needs a newer yt-dlp and Deno, "
+                "which no longer run on Windows 7. Other sites and normal downloads work.")
     if ('Requested format is not available' in err or 'Only images are available' in err) \
             and not (find_deno() or find_tool('node')):
         return YOUTUBE_RUNTIME_HINT

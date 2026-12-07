@@ -1,4 +1,4 @@
-"""MyDownloader - IDM-style download manager window (PySide6).
+"""MyDownloader - IDM-style download manager window (PySide6, or PySide2 on Windows 7).
 
 Run:  python gui_downloader.py
 Needs: pip install PySide6 yt-dlp requests
@@ -8,18 +8,29 @@ import os
 import sys
 import subprocess
 
-from PySide6.QtCore import Qt, QObject, Signal, QTimer, QDateTime, QSize, QRectF, QByteArray, QFileInfo
-from PySide6.QtGui import (QIcon, QPixmap, QPainter, QColor, QAction, QGuiApplication, QPalette,
-                           QFont, QKeySequence)
-from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QDialog, QToolBar, QSplitter, QTreeWidget, QTreeWidgetItem,
-    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QPlainTextEdit, QLabel,
-    QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout, QLineEdit, QPushButton, QComboBox,
-    QCheckBox, QSpinBox, QGroupBox, QFileDialog, QMessageBox, QMenu, QSystemTrayIcon,
-    QStyledItemDelegate, QStyle, QStyleOptionViewItem, QFileIconProvider, QDialogButtonBox,
-    QFrame, QSizePolicy, QProgressBar,
-)
+from qt_compat import QtCore, QtGui, QtSvg, QtWidgets, QAction, LEGACY, run, enable_high_dpi
+
+Qt, QObject, Signal, QTimer, QDateTime, QSize, QRectF, QByteArray, QFileInfo = (
+    QtCore.Qt, QtCore.QObject, QtCore.Signal, QtCore.QTimer, QtCore.QDateTime, QtCore.QSize,
+    QtCore.QRectF, QtCore.QByteArray, QtCore.QFileInfo)
+QIcon, QPixmap, QPainter, QColor, QGuiApplication, QPalette, QFont, QKeySequence = (
+    QtGui.QIcon, QtGui.QPixmap, QtGui.QPainter, QtGui.QColor, QtGui.QGuiApplication, QtGui.QPalette,
+    QtGui.QFont, QtGui.QKeySequence)
+QSvgRenderer = QtSvg.QSvgRenderer
+_W = QtWidgets
+(QApplication, QMainWindow, QWidget, QDialog, QToolBar, QSplitter, QTreeWidget, QTreeWidgetItem,
+ QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QPlainTextEdit, QLabel,
+ QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout, QLineEdit, QPushButton, QComboBox,
+ QCheckBox, QSpinBox, QGroupBox, QFileDialog, QMessageBox, QMenu, QSystemTrayIcon,
+ QStyledItemDelegate, QStyle, QStyleOptionViewItem, QFileIconProvider, QDialogButtonBox,
+ QFrame, QSizePolicy, QProgressBar) = (
+    _W.QApplication, _W.QMainWindow, _W.QWidget, _W.QDialog, _W.QToolBar, _W.QSplitter, _W.QTreeWidget,
+    _W.QTreeWidgetItem, _W.QTableWidget, _W.QTableWidgetItem, _W.QHeaderView, _W.QAbstractItemView,
+    _W.QPlainTextEdit, _W.QLabel, _W.QVBoxLayout, _W.QHBoxLayout, _W.QGridLayout, _W.QFormLayout,
+    _W.QLineEdit, _W.QPushButton, _W.QComboBox, _W.QCheckBox, _W.QSpinBox, _W.QGroupBox, _W.QFileDialog,
+    _W.QMessageBox, _W.QMenu, _W.QSystemTrayIcon, _W.QStyledItemDelegate, _W.QStyle,
+    _W.QStyleOptionViewItem, _W.QFileIconProvider, _W.QDialogButtonBox, _W.QFrame, _W.QSizePolicy,
+    _W.QProgressBar)
 
 from engine import (human_size, human_time, find_aria2c, find_ffmpeg, find_deno, CATEGORIES, categorize,
                     app_folders)
@@ -711,6 +722,8 @@ class MainWindow(QMainWindow):
         tools = ["aria2c ✓" if find_aria2c() else "aria2c ✗",
                  "ffmpeg ✓" if find_ffmpeg() else "ffmpeg ✗",
                  "deno ✓" if find_deno() else "deno ✗"]
+        if LEGACY:
+            tools.pop()        # Deno doesn't exist for Windows 7 / 32-bit, so don't nag about it
         ext = "Chrome extension: connected" if self.mgr.server_ok else "Chrome extension: not listening"
         self.ext_label.setText(ext + "   ·   " + "   ".join(tools))
 
@@ -880,7 +893,7 @@ class MainWindow(QMainWindow):
     def add_url(self):
         self.show_window()
         dlg = AddUrlDialog(self)
-        if dlg.exec() == QDialog.Accepted:
+        if run(dlg) == QDialog.Accepted:
             url, extra = dlg.values()
             self.mgr.log(f"[ADD URL] {url}")
             self.mgr.submit(url, extra, source='Add URL')
@@ -912,7 +925,7 @@ class MainWindow(QMainWindow):
         b_list = box.addButton("Remove from List", QMessageBox.AcceptRole)
         box.addButton(QMessageBox.Cancel)
         box.setDefaultButton(b_list)
-        box.exec()
+        run(box)
         clicked = box.clickedButton()
         return 'file' if clicked is b_file else 'list' if clicked is b_list else None
 
@@ -948,7 +961,7 @@ class MainWindow(QMainWindow):
             open_path(self.mgr.settings['save_dir'])
 
     def show_options(self):
-        if OptionsDialog(self.mgr, self).exec() == QDialog.Accepted:
+        if run(OptionsDialog(self.mgr, self)) == QDialog.Accepted:
             on = bool(self.mgr.settings.get('logging'))
             self.log_box.setVisible(on)
             self.a_log.blockSignals(True)
@@ -999,7 +1012,7 @@ class MainWindow(QMainWindow):
             m.addAction("Show Error", lambda: QMessageBox.warning(self, "Download error", t.error))
         m.addSeparator()
         m.addAction(self.a_delete)
-        m.exec(self.table.viewport().mapToGlobal(pos))
+        run(m, self.table.viewport().mapToGlobal(pos))
 
     # ---------------- Manager events ----------------
     def _append_log(self, line):
@@ -1181,8 +1194,7 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MyDownloader.App")
         except Exception:
             pass
-    if hasattr(Qt, 'HighDpiScaleFactorRoundingPolicy'):
-        QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    enable_high_dpi()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
@@ -1205,7 +1217,7 @@ def main():
         QMessageBox.warning(win, APP_NAME, f"Another copy of {APP_NAME} seems to be running "
                             f"(port {EXTENSION_PORT} is busy).\nThe Chrome extension will talk to that one.")
     win.show()
-    sys.exit(app.exec())
+    sys.exit(run(app))
 
 
 if __name__ == "__main__":

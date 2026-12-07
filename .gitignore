@@ -26,3 +26,9 @@ Test/
 *.crx
 *.pem
 *.zip
+
+# Windows 7 32-bit helper programs
+win7-tools/
+
+# Installer output
+installer/

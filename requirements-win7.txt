@@ -1,0 +1,8 @@
+# Windows 7 / 32-bit build. Use with 32-bit Python 3.8.10 (the last Python that supports Windows 7).
+# PySide2 (Qt 5.15) is the last Qt with Windows 7 support and 32-bit wheels.
+PySide2==5.15.2.1
+# Last yt-dlp release that runs on Python 3.8. YouTube does not work with it (needs newer yt-dlp + Deno).
+yt-dlp==2024.10.22
+requests>=2.31,<2.32.4
+# PyInstaller 5.x: its bootloader still runs on Windows 7
+pyinstaller==5.13.2
