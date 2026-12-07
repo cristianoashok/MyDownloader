@@ -25,7 +25,9 @@ manager.py          download list, routing, settings, Chrome listener (127.0.0.1
 engine.py           download engines: aria2c, yt-dlp, Vimeo, built-in fallback
 icon.ico / icon.png app icon
 extension/          Chrome extension (Manifest V3)
+qt_compat.py        picks PySide6 (normal build) or PySide2 (Windows 7 build)
 build.bat           builds the .exe with PyInstaller
+build-win7.bat      builds the Windows 7 / 32-bit version
 ```
 
 ## Run from source
@@ -64,3 +66,24 @@ The result is `dist\MyDownloader\` - zip and share that whole folder.
   `extension/background.js`). If you change it, change both.
 - Downloading from sites like YouTube may be against their terms; this project is for personal use.
 - aria2 and FFmpeg are GPL/LGPL licensed; include their license files if you distribute builds.
+
+## Windows 7 / 32-bit
+
+There is a separate build for Windows 7 and 32-bit Windows. Download `MyDownloader-win7-x86.zip`
+from the [Releases](../../releases) page, unzip it and run `MyDownloader.exe`.
+
+What works: normal downloads (multi-connection with aria2c), pause/resume, the Chrome extension,
+Vimeo and most video sites. **YouTube does not work** on this build: it needs a current yt-dlp and
+Deno, and neither runs on Windows 7 any more. It uses an older yt-dlp (2024.10.22), so some other
+sites may also fail.
+
+For video + audio merging, put a 32-bit, Windows 7-compatible `ffmpeg.exe` and `ffprobe.exe` next to
+`MyDownloader.exe`.
+
+To build it yourself you need **32-bit Python 3.8.10** (the last Python for Windows 7), then run
+`build-win7.bat`. Put 32-bit helper programs in a `win7-tools` folder first.
+
+## Automatic builds
+
+`.github/workflows/build.yml` builds both versions on GitHub. Run it from the **Actions** tab, or push
+a tag (`git tag v1.1 && git push --tags`) to attach both zips to a new release.

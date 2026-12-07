@@ -1,0 +1,77 @@
+# Builds MyDownloader on GitHub's Windows machines.
+# - Run it by hand: Actions tab -> "Build" -> Run workflow. The zips appear under "Artifacts".
+# - Push a tag like v1.1 and the zips are attached to a GitHub Release automatically.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: win64
+            python: "3.12"
+            arch: x64
+            requirements: requirements.txt
+            aria2: aria2-1.37.0-win-64bit-build1
+          - name: win7-x86
+            python: "3.8"
+            arch: x86
+            requirements: requirements-win7.txt
+            aria2: aria2-1.37.0-win-32bit-build1
+    runs-on: windows-2022
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.arch }}
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r ${{ matrix.requirements }} ${{ matrix.name == 'win64' && 'pyinstaller' || '' }}
+
+      - name: Build exe
+        shell: pwsh
+        run: |
+          $extra = @()
+          if ("${{ matrix.name }}" -eq "win64") { $extra = @("--collect-all", "yt_dlp_ejs") }
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name MyDownloader `
+            --icon icon.ico --add-data "icon.ico;." --add-data "icon.png;." @extra gui_downloader.py
+
+      - name: Add aria2c
+        shell: pwsh
+        run: |
+          $n = "${{ matrix.aria2 }}"
+          Invoke-WebRequest "https://github.com/aria2/aria2/releases/download/release-1.37.0/$n.zip" -OutFile aria2.zip
+          Expand-Archive aria2.zip -DestinationPath aria2
+          Copy-Item "aria2/$n/aria2c.exe" dist/MyDownloader/
+          Copy-Item "aria2/$n/COPYING" dist/MyDownloader/aria2-COPYING.txt
+          Copy-Item LICENSE dist/MyDownloader/LICENSE.txt
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive dist/MyDownloader "MyDownloader-${{ matrix.name }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyDownloader-${{ matrix.name }}
+          path: MyDownloader-${{ matrix.name }}.zip
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: MyDownloader-${{ matrix.name }}.zip
