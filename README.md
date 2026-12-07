@@ -54,6 +54,13 @@ Put these helper programs in the project folder (they are not in the repo):
 
 The app must be running for the extension to work.
 
+## Install
+
+Download **MyDownloader-Setup-win64.exe** from the [Releases](../../releases) page and run it.
+It installs for your user (no admin needed), adds a Start menu entry, can start with Windows,
+and can be removed from **Settings → Apps**. Updating keeps your settings and download list.
+Prefer no install? Use the portable `MyDownloader-win64.zip` instead.
+
 ## Build the .exe
 
 ```
@@ -71,8 +78,8 @@ The result is `dist\MyDownloader\` - zip and share that whole folder.
 
 ## Windows 7 / 32-bit
 
-There is a separate build for Windows 7 and 32-bit Windows. Download `MyDownloader-win7-x86.zip`
-from the [Releases](../../releases) page, unzip it and run `MyDownloader.exe`.
+There is a separate build for Windows 7 and 32-bit Windows. Download `MyDownloader-Setup-win7-x86.exe`
+(or the portable `MyDownloader-win7-x86.zip`) from the [Releases](../../releases) page.
 
 What works: normal downloads (multi-connection with aria2c), pause/resume, the Chrome extension,
 Vimeo and most video sites. **YouTube does not work** on this build: it needs a current yt-dlp and

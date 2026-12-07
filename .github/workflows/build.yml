@@ -65,13 +65,30 @@ jobs:
         shell: pwsh
         run: Compress-Archive dist/MyDownloader "MyDownloader-${{ matrix.name }}.zip"
 
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          $ver = "${{ github.ref_name }}" -replace '^v', ''
+          if ("${{ github.ref_type }}" -ne "tag") { $ver = "0.0.${{ github.run_number }}" }
+          $arch = if ("${{ matrix.arch }}" -eq "x64") { "x64" } else { "x86" }
+          & $iscc /DAppVersion=$ver /DArch=$arch /DSrc=dist\MyDownloader installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - uses: actions/upload-artifact@v4
         with:
           name: MyDownloader-${{ matrix.name }}
-          path: MyDownloader-${{ matrix.name }}.zip
+          path: |
+            MyDownloader-${{ matrix.name }}.zip
+            installer/MyDownloader-Setup-${{ matrix.name }}.exe
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: MyDownloader-${{ matrix.name }}.zip
+          files: |
+            MyDownloader-${{ matrix.name }}.zip
+            installer/MyDownloader-Setup-${{ matrix.name }}.exe
