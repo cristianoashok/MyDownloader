@@ -41,6 +41,7 @@ DEFAULT_SETTINGS = {
     'cookie_browser': 'None',
     'logging': False,               # show and record the activity log
     'theme': 'system',              # system | light | dark
+    'show_progress_window': True,   # IDM-style window per download
     'column_widths': [],
     'predownload': True,            # start downloading while the ask dialog is open (like IDM)
 }
@@ -71,6 +72,27 @@ def _noop(*_args):
 
 def safe_name(name):
     return re.sub(r'[\\/*?:"<>|\r\n\t]', "", name).strip().rstrip('.') or "download"
+
+
+# Titles that say nothing about the video (yt-dlp often falls back to the URL's last part)
+GENERIC_TITLE = re.compile(
+    r'^(downloads?|videos?|index|watch|embed|player|file|media|stream|remote_control|get|view|play|'
+    r'untitled|home|page|movie|clip|\d+|[0-9a-f]{8,}|[\w-]{1,2})$', re.I)
+
+MEDIA_EXT = {'video/mp4': 'mp4', 'video/webm': 'webm', 'video/x-matroska': 'mkv', 'video/quicktime': 'mov',
+             'video/x-flv': 'flv', 'video/mp2t': 'ts', 'video/3gpp': '3gp', 'video/x-msvideo': 'avi',
+             'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg',
+             'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/flac': 'flac'}
+SCRIPT_NAME = re.compile(r'\.(php\d?|aspx?|jsp|cgi|pl|html?)$', re.I)
+
+
+def better_title(title, page_title='', url=''):
+    """Use the page's title when the extracted one is useless ("downloads", "video", an id...)."""
+    t = (title or '').strip()
+    stem = os.path.splitext(os.path.basename(urllib.parse.urlparse(url).path))[0] if url else ''
+    if not t or GENERIC_TITLE.match(t) or (stem and t.lower() == stem.lower()):
+        t = (page_title or '').strip() or t
+    return safe_name(t or 'video')
 
 
 class DownloadManager:
@@ -336,12 +358,13 @@ class DownloadManager:
     def resolve(self, url, extra, kind='auto', meta=None):
         """Work out how to download a link. Returns a Pending, or None (reason is logged)."""
         meta = meta or {}
+        page_title = str(meta.get('page_title') or '').strip()[:150]
         if kind == 'ytdlp':                    # quality picked in the video menu
             fmt = str(meta.get('format') or '')
             if fmt:
                 extra['format'] = fmt
             ext = re.sub(r'[^a-z0-9]', '', str(meta.get('ext') or 'mp4').lower()) or 'mp4'
-            title = safe_name(str(meta.get('title') or 'video'))
+            title = better_title(str(meta.get('title') or ''), page_title, url)
             quality = re.sub(r'[\\/*?:"<>|()]', '', str(meta.get('suffix') or '')).strip()
             filename = f"{title} ({quality}).{ext}" if quality else f"{title}.{ext}"
             return Pending(url, filename, 'ytdlp', extra=extra,
@@ -349,10 +372,10 @@ class DownloadManager:
                            page_url=extra.get('referer', ''))
         if kind == 'file':                     # a download Chrome started
             extra['filename'] = os.path.basename(str(meta.get('filename') or ''))
-            return self._resolve_file(url, extra)
-        return self._route(url, extra)
+            return self._resolve_file(url, extra, page_title)
+        return self._route(url, extra, page_title)
 
-    def _route(self, url, extra):
+    def _route(self, url, extra, page_title=''):
         low = url.lower()
         # 1. Vimeo CDN playlist links: native parser
         if 'vimeocdn.com' in low or 'playlist.json' in low:
@@ -361,13 +384,19 @@ class DownloadManager:
 
         # 2. Direct file links
         if urllib.parse.urlparse(url).path.lower().endswith(DIRECT_EXTS):
-            return self._resolve_file(url, extra)
+            return self._resolve_file(url, extra, page_title)
+
+        # 2b. Links that are really a file behind a script (download.php?file=..., get?id=...).
+        #     yt-dlp refuses these ("extension 'php' is unusual"), so download them directly.
+        if self._is_direct_file(url, extra):
+            self.log(f"[ROUTER] {url[:80]} serves a file directly. Downloading it as a file.")
+            return self._resolve_file(url, extra, page_title)
 
         # 3. Vimeo pages
         video_id, vhash = parse_vimeo_page_url(url)
         if video_id:
             self.log(f"[ROUTER] Vimeo page detected (id {video_id}).")
-            p = self._try_ytdlp(vimeo_player_url(video_id, vhash), extra)
+            p = self._try_ytdlp(vimeo_player_url(video_id, vhash), extra, page_title)
             if p:
                 return p
             playlist_url, title = get_vimeo_playlist_from_config(
@@ -379,14 +408,28 @@ class DownloadManager:
             return None
 
         # 4. Other pages yt-dlp understands (YouTube, etc.)
-        p = self._try_ytdlp(url, extra)
+        p = self._try_ytdlp(url, extra, page_title)
         if p:
             return p
 
         # 5. Treat it as a plain file
-        return self._resolve_file(url, extra)
+        return self._resolve_file(url, extra, page_title)
 
-    def _try_ytdlp(self, url, extra):
+    def _is_direct_file(self, url, extra):
+        """Does this link answer with a file (video, audio, download) rather than a web page?"""
+        try:
+            res = self.session.get(url, headers=self.get_headers(url, extra), stream=True, timeout=12)
+            res.close()
+        except Exception:
+            return False
+        if res.status_code >= 400:
+            return False
+        ct = res.headers.get('content-type', '').lower()
+        cd = res.headers.get('content-disposition', '').lower()
+        return (ct.startswith(('video/', 'audio/')) or 'attachment' in cd
+                or (ct.startswith('application/octet-stream') and 'html' not in ct))
+
+    def _try_ytdlp(self, url, extra, page_title=''):
         if yt_dlp is None:
             return None
         self.log(f"[ROUTER] Checking with yt-dlp: {url[:100]}")
@@ -409,10 +452,10 @@ class DownloadManager:
                 return None
             info = entries[0]
         size = info.get('filesize') or info.get('filesize_approx') or 0
-        return Pending(url, safe_name(info.get('title') or 'video') + '.mp4', 'ytdlp',
+        return Pending(url, better_title(info.get('title'), page_title, url) + '.mp4', 'ytdlp',
                        size=size, extra=extra, quality='Best quality')
 
-    def _resolve_file(self, url, extra):
+    def _resolve_file(self, url, extra, page_title=''):
         extra = dict(extra)
         hint = extra.pop('filename', '')           # name Chrome suggested, if any
         try:
@@ -443,14 +486,21 @@ class DownloadManager:
             if fm:
                 filename = fm[0]
         # Script names (download.php, get.aspx) are never the real file name
-        script = re.compile(r'\.(php\d?|aspx?|jsp|cgi|pl|html?)$', re.I)
+        script = SCRIPT_NAME
         path_name = urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(final_url).path))
         if not filename and path_name and '.' in path_name and not script.search(path_name):
             filename = path_name
         if not filename and hint and '.' in hint and not script.search(hint):
             filename = hint
+        media_ext = MEDIA_EXT.get(content_type.split(';')[0].strip().lower())
+        if not filename and media_ext:
+            # A video/audio file behind a script: name it after the page, with the right extension
+            stem = os.path.splitext(path_name)[0] if path_name else ''
+            filename = f"{better_title(stem, page_title, final_url)}.{media_ext}"
         if not filename:
             filename = path_name if path_name and '.' in path_name else 'downloaded_file.bin'
+        if media_ext and script.search(filename):
+            filename = os.path.splitext(filename)[0] + '.' + media_ext
         return Pending(final_url, safe_name(filename), 'standard', size=total_size, extra=extra)
 
     # ======================================================================
@@ -621,7 +671,7 @@ class DownloadManager:
                 info = entries[0]
             formats = self._summarize_formats(info)
             if formats:
-                title = safe_name(info.get('title') or 'video')
+                title = better_title(info.get('title'), str(data.get('page_title') or ''), url)
                 self.log(f"[EXTENSION] Found {len(formats)} options for '{title}'")
                 return {'ok': True, 'title': title, 'source_url': url,
                         'duration': info.get('duration'), 'formats': formats}
