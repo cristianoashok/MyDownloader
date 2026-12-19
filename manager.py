@@ -22,6 +22,7 @@ import requests
 
 from engine import (
     yt_dlp, BROWSER_UA, DownloadTask, categorize, find_ffmpeg, ytdlp_runtime_opts, friendly_ytdlp_error,
+    impersonation_available, impersonate_opts, is_blocked_error,
     parse_vimeo_page_url, vimeo_player_url, get_vimeo_playlist_from_config,
 )
 
@@ -429,15 +430,49 @@ class DownloadManager:
         return (ct.startswith(('video/', 'audio/')) or 'attachment' in cd
                 or (ct.startswith('application/octet-stream') and 'html' not in ct))
 
+    def _extract(self, url, extra):
+        """yt-dlp extract_info, retried once as Chrome (impersonation) when the site answers 403.
+        Sets extra['impersonate'] so the download itself uses the same trick."""
+        opts = {'quiet': True, 'no_warnings': True, 'socket_timeout': 20, 'noplaylist': True}
+        opts.update(self.ytdlp_extra_opts(url, extra))
+        if extra.get('impersonate') and impersonation_available():
+            opts.update(impersonate_opts())
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                return ydl.extract_info(url, download=False)
+        except Exception as e:
+            if 'impersonate' in opts or not is_blocked_error(e) or not impersonation_available():
+                raise
+            self.log(f"[ROUTER] {url[:80]} blocked the request (403). Retrying as Chrome...")
+            opts.update(impersonate_opts())
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+            extra['impersonate'] = True
+            return info
+
+    @staticmethod
+    def _first_entry(info, entries):
+        """First video of a page. For plain web pages yt-dlp names them "Title (1)", so use the
+        page's own title instead."""
+        first = dict(entries[0])
+        if info.get('extractor_key') == 'Generic' and info.get('title'):
+            first['title'] = info['title']
+        return first
+
+    @staticmethod
+    def _title_of(info):
+        """yt-dlp names videos found inside a plain web page "Page title (1)"; drop the number."""
+        t = info.get('title') or ''
+        if info.get('extractor_key') in ('HTML5MediaEmbed', 'Generic'):
+            t = re.sub(r'\s\(\d+\)$', '', t)
+        return t
+
     def _try_ytdlp(self, url, extra, page_title=''):
         if yt_dlp is None:
             return None
         self.log(f"[ROUTER] Checking with yt-dlp: {url[:100]}")
-        opts = {'quiet': True, 'no_warnings': True, 'socket_timeout': 20, 'noplaylist': True}
-        opts.update(self.ytdlp_extra_opts(url, extra))
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=False)
+            info = self._extract(url, extra)
         except Exception as e:
             err = friendly_ytdlp_error(re.sub(r'\x1b\[[0-9;]*m', '', str(e)).replace('ERROR: ', ''))
             if 'Unsupported URL' not in err:
@@ -450,9 +485,9 @@ class DownloadManager:
             entries = [e for e in info['entries'] if e]
             if not entries:
                 return None
-            info = entries[0]
+            info = self._first_entry(info, entries)
         size = info.get('filesize') or info.get('filesize_approx') or 0
-        return Pending(url, better_title(info.get('title'), page_title, url) + '.mp4', 'ytdlp',
+        return Pending(url, better_title(self._title_of(info), page_title, url) + '.mp4', 'ytdlp',
                        size=size, extra=extra, quality='Best quality')
 
     def _resolve_file(self, url, extra, page_title=''):
@@ -566,7 +601,8 @@ class DownloadManager:
         extra = extra or {}
         parsed = urllib.parse.urlparse(url)
         headers = {
-            'User-Agent': BROWSER_UA,
+            # Chrome's own user agent when the extension sent it: sites tie their cookies to it
+            'User-Agent': extra.get('user_agent') or BROWSER_UA,
             'Accept': '*/*',
             'Accept-Language': 'en-US,en;q=0.9',
             'Connection': 'keep-alive',
@@ -588,6 +624,8 @@ class DownloadManager:
         if 'vimeo.com' in url.lower():
             referer = referer or 'https://vimeo.com/'
         headers = {}
+        if extra.get('user_agent'):
+            headers['User-Agent'] = extra['user_agent']
         if referer:
             headers['Referer'] = referer
         if cookie:
@@ -641,7 +679,8 @@ class DownloadManager:
         if yt_dlp is None:
             return {'ok': False, 'error': 'yt-dlp is not installed', 'formats': []}
         page = str(data.get('page_url', '')).strip()
-        extra = {'referer': str(data.get('referer') or page), 'cookie': str(data.get('cookie') or '')}
+        extra = {'referer': str(data.get('referer') or page), 'cookie': str(data.get('cookie') or ''),
+                 'user_agent': str(data.get('user_agent') or '')[:400]}
         candidates = []
         vid, vhash = parse_vimeo_page_url(page)
         if vid:
@@ -655,11 +694,8 @@ class DownloadManager:
         last_error = "No video found on this page."
         for url in candidates[:4]:
             self.log(f"[EXTENSION] Looking up qualities: {url[:100]}")
-            opts = {'quiet': True, 'no_warnings': True, 'socket_timeout': 20, 'noplaylist': True}
-            opts.update(self.ytdlp_extra_opts(url, extra))
             try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(url, download=False)
+                info = self._extract(url, extra)
             except Exception as e:
                 last_error = friendly_ytdlp_error(
                     re.sub(r'\x1b\[[0-9;]*m', '', str(e)).replace('ERROR: ', ''))[:200]
@@ -668,13 +704,13 @@ class DownloadManager:
                 entries = [e for e in info['entries'] if e]
                 if not entries:
                     continue
-                info = entries[0]
+                info = self._first_entry(info, entries)
             formats = self._summarize_formats(info)
             if formats:
-                title = better_title(info.get('title'), str(data.get('page_title') or ''), url)
+                title = better_title(self._title_of(info), str(data.get('page_title') or ''), url)
                 self.log(f"[EXTENSION] Found {len(formats)} options for '{title}'")
-                return {'ok': True, 'title': title, 'source_url': url,
-                        'duration': info.get('duration'), 'formats': formats}
+                return {'ok': True, 'title': title, 'source_url': url, 'duration': info.get('duration'),
+                        'formats': formats, 'impersonate': bool(extra.get('impersonate'))}
         return {'ok': False, 'error': last_error, 'formats': []}
 
     @staticmethod
@@ -713,6 +749,15 @@ class DownloadManager:
             label = f"{h}p" + (f"{int(fps)}" if fps and fps > 30 else "") + (" HD" if h >= 720 else "")
             out.append({'label': label, 'format': sel, 'ext': ext, 'suffix': f"{h}p",
                         'detail': " · ".join(filter(None, [ext.upper(), size_text(f)]))})
+        if not best:
+            # Videos with no resolution info (common on smaller sites): offer them as they are
+            plain = [f for f in (info.get('formats') or [info]) if f.get('format_id') and f.get('vcodec') != 'none'
+                     and (f.get('ext') or '') not in ('mhtml', 'jpg', 'png', 'webp')]
+            for f in plain[-3:][::-1]:
+                ext = f.get('ext') if f.get('ext') not in (None, 'unknown_video', 'm3u8', 'mpd') else 'mp4'
+                out.append({'label': 'Original quality' if len(plain) == 1 else f"Video {f['format_id']}",
+                            'format': f['format_id'], 'ext': ext, 'suffix': '',
+                            'detail': " · ".join(filter(None, [ext.upper(), size_text(f)]))})
         audio = [f for f in info.get('formats') or [] if f.get('vcodec') == 'none' and f.get('acodec') != 'none']
         if audio:
             out.append({'label': 'Audio only', 'format': 'bestaudio[ext=m4a]/bestaudio', 'ext': 'm4a',
@@ -769,7 +814,10 @@ class DownloadManager:
                     return
                 kind = str(data.get('kind') or 'auto')
                 extra = {'referer': str(data.get('referer') or '').strip(),
-                         'cookie': str(data.get('cookie') or '').strip()}
+                         'cookie': str(data.get('cookie') or '').strip(),
+                         'user_agent': str(data.get('user_agent') or '').strip()[:400]}
+                if data.get('impersonate'):
+                    extra['impersonate'] = True      # the quality lookup needed it, so the download will too
                 what = {'file': 'captured download', 'ytdlp': 'video'}.get(kind, 'link')
                 mgr.log(f"[EXTENSION] Received {what} from Chrome: {url[:120]}")
                 mgr.submit(url, extra, kind=kind, meta=data, source='Chrome')

@@ -47,7 +47,7 @@ jobs:
         shell: pwsh
         run: |
           $extra = @()
-          if ("${{ matrix.name }}" -eq "win64") { $extra = @("--collect-all", "yt_dlp_ejs") }
+          if ("${{ matrix.name }}" -eq "win64") { $extra = @("--collect-all", "yt_dlp_ejs", "--collect-all", "curl_cffi") }
           python -m PyInstaller --noconfirm --clean --onedir --windowed --name MyDownloader `
             --icon icon.ico --add-data "icon.ico;." --add-data "icon.png;." @extra gui_downloader.py
 

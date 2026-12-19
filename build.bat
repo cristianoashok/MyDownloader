@@ -9,7 +9,7 @@ pyinstaller --noconfirm --clean --onedir --windowed ^
   --icon icon.ico ^
   --add-data "icon.ico;." ^
   --add-data "icon.png;." ^
-  --collect-all yt_dlp_ejs ^
+  --collect-all yt_dlp_ejs --collect-all curl_cffi ^
   gui_downloader.py || goto :error
 
 REM The helper programs go next to the .exe (the app looks there first)

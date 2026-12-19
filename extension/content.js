@@ -212,6 +212,23 @@
     "video/quicktime": "mov", "video/x-flv": "flv", "audio/mpeg": "mp3", "audio/mp4": "m4a",
     "video/mp2t": "ts", "video/3gpp": "3gp" };
 
+  function pageVideoLinks() {
+    const urls = new Set();
+    const add = (u) => {
+      try {
+        const abs = new URL(u, location.href).href.split("#")[0];
+        if (/^https?:/i.test(abs) && !/\.(m3u8|mpd)(\?|$)/i.test(abs)) urls.add(abs);
+      } catch {}
+    };
+    document.querySelectorAll("video").forEach((v) => {
+      [v.currentSrc, v.getAttribute("src")].forEach((u) => u && !u.startsWith("blob:") && add(u));
+      v.querySelectorAll("source[src]").forEach((s) => add(s.getAttribute("src")));
+    });
+    document.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"]')
+      .forEach((m) => m.content && add(m.content));
+    return [...urls].slice(0, 6);
+  }
+
   function sizeText(bytes) {
     if (!bytes) return "";
     if (bytes >= 1073741824) return `${(bytes / 1073741824).toFixed(2)} GB`;
@@ -237,6 +254,11 @@
     const title = pageTitle();
     const qualities = res && res.ok && res.formats && res.formats.length;
     const detected = ((res && res.detected) || []).filter((m) => m.kind === "vimeo" || !m.size || m.size >= 1048576);
+    // Also offer video links written in the page itself (<video src>, <source>, og:video), for
+    // sites that block outside lookups but still give the browser a plain file link
+    pageVideoLinks().forEach((url) => {
+      if (!detected.some((m) => m.url.split("#")[0] === url)) detected.push({ url, kind: "file", size: 0, type: "" });
+    });
 
     if (qualities) {
       menu.append(el("div", "head", res.title + (res.duration ? `  ·  ${fmtTime(res.duration)}` : "")));
@@ -244,7 +266,7 @@
         item(menu, f.label, f.detail, () =>
           startDownload(ov, {
             url: res.source_url, referer: refererUrl(), kind: "ytdlp", format: f.format, ext: f.ext,
-            suffix: f.suffix, label: f.label, title: res.title, page_title: title,
+            suffix: f.suffix, label: f.label, title: res.title, page_title: title, impersonate: !!res.impersonate,
           })
         )
       );

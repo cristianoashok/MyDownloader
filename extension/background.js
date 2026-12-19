@@ -45,7 +45,8 @@ async function cookieHeader(url) {
 
 async function sendDownload(payload) {
   const cookie = payload.cookie ?? (await cookieHeader(payload.url));
-  const res = await postToApp("/download", { ...payload, cookie });
+  // Sites tie their cookies to the browser's identity, so send Chrome's user agent with them
+  const res = await postToApp("/download", { ...payload, cookie, user_agent: navigator.userAgent });
   flashBadge(res.ok);
   return res;
 }
@@ -214,6 +215,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           page_title: msg.pageTitle || "",
           referer: msg.referer,
           cookie: await cookieHeader(msg.pageUrl),
+          user_agent: navigator.userAgent,
           streams,
         });
         // Streams Chrome saw that yt-dlp didn't cover (direct files, Vimeo playlists)

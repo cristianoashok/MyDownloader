@@ -103,7 +103,36 @@ def friendly_ytdlp_error(err):
     if ('Requested format is not available' in err or 'Only images are available' in err) \
             and not (find_deno() or find_tool('node')):
         return YOUTUBE_RUNTIME_HINT
+    if is_blocked_error(err):
+        return BLOCKED_HINT
     return err
+
+
+def impersonation_available():
+    """Browser impersonation needs the curl_cffi package (pip install "yt-dlp[curl-cffi]")."""
+    try:
+        import curl_cffi  # noqa: F401
+        from yt_dlp.networking.impersonate import ImpersonateTarget  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def impersonate_opts():
+    """yt-dlp options that make its requests look like Chrome's (TLS + headers). Sites behind
+    Cloudflare-style bot protection answer plain requests with HTTP 403."""
+    from yt_dlp.networking.impersonate import ImpersonateTarget
+    return {'impersonate': ImpersonateTarget.from_str('chrome'),
+            'extractor_args': {'generic': {'impersonate': ['chrome']}}}
+
+
+def is_blocked_error(err):
+    e = str(err)
+    return bool(re.search(r'HTTP Error (403|429)|Forbidden|Cloudflare|cf-mitigated', e, re.I))
+
+
+BLOCKED_HINT = ("The site blocked the download request (HTTP 403). Play the video for a few seconds, "
+                "then open the ⋮ menu again to use the video found on the page.")
 
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)   # hide console popups on Windows
@@ -972,10 +1001,24 @@ class DownloadTask:
                 ydl_opts['merge_output_format'] = 'mp4'
         ydl_opts.update(self.mgr.ytdlp_extra_opts(self.url, self.extra))
 
+        if self.extra.get('impersonate') and impersonation_available():
+            ydl_opts.update(impersonate_opts())
+
         self._log(f"[YT-DLP] Starting: {self.filename}")
         try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([self.url])
+            try:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.download([self.url])
+            except Exception as e:
+                # Blocked (HTTP 403)? Try once more looking like Chrome.
+                if self.is_cancelled or 'impersonate' in ydl_opts or not is_blocked_error(e) \
+                        or not impersonation_available():
+                    raise
+                self._log("[YT-DLP] Blocked by the site (403). Retrying as Chrome...")
+                ydl_opts.update(impersonate_opts())
+                self.extra['impersonate'] = True
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.download([self.url])
             if os.path.isfile(self.output_path):
                 self.total_size = os.path.getsize(self.output_path)
             self._log(f"[YT-DLP] SUCCESS: {self.filename}")
